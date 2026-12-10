@@ -7,10 +7,13 @@ An [Antigravity CLI (`agy`)](https://antigravity.google) plugin that runs OpenAI
 ## Features
 
 - **Read-Only Code Review**: Runs OpenAI's native Codex reviewer against your current Git working tree or branch diff without modifying files.
-- **Adversarial Review**: Supports `/codex:adversarial-review` with optional focus text to probe edge cases, logic bugs, and security risks.
-- **Foreground & Background Modes**: Supports `--wait` and `--background`. When neither flag is passed, it inspects the diff size first and recommends the appropriate mode.
-- **Job Management**: Track active and recent jobs (`/codex:status`), read full stored reports (`/codex:result`), and cancel running jobs (`/codex:cancel`).
-- **Session Isolation**: Includes a `SessionStart` hook that passes the active `agy` conversation ID to scope jobs per session.
+- **Adversarial Review**: Supports `/codex:adversarial-review` with optional focus text to challenge design choices, assumptions, edge cases, and security risks.
+- **Task Delegation & Thread Resume**: Supports `/codex:rescue` and `/codex` with `--resume` / `--resume-last` / `--fresh`, automatic resumable-thread detection per session, and per-task `--model` (including `spark`) / `--effort` overrides.
+- **Foreground & Background Modes**: Supports `--wait` and `--background`. When neither flag is passed to a review, it inspects the diff size first and recommends the appropriate mode.
+- **Job Management**: Track active and recent jobs (`/codex:status`), read full stored reports (`/codex:result`), and cancel running jobs (`/codex:cancel`). `/codex:status` keeps follow-up commands outside the table in a copy-friendly block so terminal line-wrapping never breaks commands.
+- **Output Language Preference**: Choose the Codex result language in `/codex:setup` (`auto`, `en`, `zh-CN`, or custom; defaults to `auto`). Subsequent reviews, tasks, and `/codex:result` outputs follow the selected language.
+- **Optional Stop-Time Review Gate**: Toggle `/codex:setup --enable-review-gate` / `--disable-review-gate` to automatically run a Codex review gate via `agy`'s `Stop` hook before finishing a turn.
+- **Session Isolation**: Built-in `SessionStart` hook binds the active `agy` conversation ID to scope jobs and resumable Codex threads per session.
 
 ## Prerequisites
 
@@ -55,7 +58,7 @@ Start `agy` in any Git repository and run:
 /codex:setup
 ```
 
-This checks whether the Codex CLI and authentication are ready (diagnostic only).
+This checks whether the Codex CLI and authentication are ready and lets you choose the Codex result output language (`auto` by default, `en`, `zh-CN`, or custom). You can also set it directly via `/codex:setup --language <auto|en|zh-CN|...>`, or pass `--enable-review-gate` / `--disable-review-gate` to toggle the optional stop-time review gate for the current workspace.
 
 ## Usage
 
@@ -65,22 +68,24 @@ All commands are explicitly invoked as slash commands in `agy`:
 | :--- | :--- |
 | `/codex:review [options]` | Run a native read-only Codex review |
 | `/codex:adversarial-review [options] [focus]` | Run an adversarial review with optional focus text |
-| `/codex:rescue [options] <task>` | Send a task to Codex. Read-only by default; `--write` enables workspace edits. |
-| `/codex [options] <task>` | Optional shortcut that allows workspace edits by default. Use `--read-only` to prevent edits. |
-| `/codex:status [job-id]` | Show active/recent jobs for this repo, or details for one job |
+| `/codex:rescue [options] [task]` | Send a task to Codex. Read-only by default; `--write` enables workspace edits. |
+| `/codex [options] [task]` | Optional shortcut that allows workspace edits by default. Use `--read-only` to prevent edits. |
+| `/codex:status [job-id] [options]` | Show active/recent jobs (`--all`, `--wait`, `--timeout-ms <ms>`, `--json`) with single-line copyable follow-up commands |
 | `/codex:result [job-id]` | Show the full stored result of a completed job |
 | `/codex:cancel [job-id]` | Cancel a running Codex job |
-| `/codex:setup` | Check Codex runtime and authentication readiness |
+| `/codex:setup [options]` | Check Codex readiness, choose `--language <auto\|en\|zh-CN\|...>`, or toggle `--enable-review-gate` / `--disable-review-gate` |
 
 ### Common Options
 
-- `--wait`: Run in the foreground and return the review directly.
+- `--wait`: Run in the foreground and wait for the result directly.
 - `--background`: Start in the background; check progress later with `/codex:status` and `/codex:result`.
 - `--base <ref>`: Compare against a specific base branch or commit (e.g. `main`, `origin/main`).
 - `--scope <auto|working-tree|branch>`: Select the review scope (default: `auto`).
-- `-m, --model <model>`: Override the model for this review run.
+- `-m, --model <model>`: Override the model for this run (tasks also support the `spark` alias for `gpt-5.3-codex-spark`).
+- `--effort <level>`: Override reasoning effort for `/codex` or `/codex:rescue` (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`).
+- `--resume` / `--resume-last` / `--fresh`: Continue the previous Codex task thread in this session (task text optional) or force a fresh thread. When omitted and a prior task thread exists in the current session, the plugin prompts you to choose.
 
-> If neither `--wait` nor `--background` is provided, the plugin inspects the diff first and recommends waiting for small changes (1–2 files and ≤ 100 lines) or running in the background for larger diffs.
+> If neither `--wait` nor `--background` is provided to a review, the plugin inspects the diff first and recommends waiting for small changes (1–2 files and ≤ 100 lines) or running in the background for larger diffs.
 
 Both `/codex` and `/codex:rescue` wait for the result unless you pass `--background`. Put flags before the task text. Use `/codex:status <job-id>` and `/codex:result <job-id>` for background tasks.
 
@@ -89,7 +94,7 @@ Both `/codex` and `/codex:rescue` wait for the result unless you pass `--backgro
 The plugin does not hardcode a model. By default, it inherits the model and reasoning settings from your local Codex CLI configuration (`~/.codex/config.toml`).
 
 - **Change default model**: Edit `model` (and optionally `model_reasoning_effort`) in `~/.codex/config.toml`.
-- **Tasks**: Use `--model <model>` and/or `--effort <level>` before the task text in `/codex` or `/codex:rescue`. Effort levels are `none`, `minimal`, `low`, `medium`, `high`, and `xhigh`; available levels depend on the model.
+- **Tasks**: Use `--model <model|spark>` and/or `--effort <level>` before the task text in `/codex` or `/codex:rescue`. Effort levels are `none`, `minimal`, `low`, `medium`, `high`, and `xhigh`; available levels depend on the model.
 - **Reviews**: Use `--model <model>` or `-m <model>` with `/codex:review` or `/codex:adversarial-review`.
 
 ### Examples
@@ -111,14 +116,28 @@ The plugin does not hardcode a model. By default, it inherits the model and reas
 /codex --read-only Explain why the tests fail
 
 # Let Codex edit the workspace and return a background job ID
-/codex --model gpt-6.2-sol --effort high --background Fix the failing tests
+/codex --model spark --effort high --background Fix the failing tests
 
-# Check job status and retrieve the full report
+# Continue the previous Codex task thread in this session
+/codex --resume Apply the second fix and rerun tests
+
+# Check job status (with unwrapped copyable follow-up commands) and retrieve the report
 /codex:status
+/codex:status <job-id> --wait
 /codex:result <job-id>
 
 # Cancel an active job
 /codex:cancel <job-id>
+
+# Configure Codex output language (interactive prompt or direct flag)
+/codex:setup
+/codex:setup --language zh-CN
+/codex:setup --language en
+/codex:setup --language auto
+
+# Toggle the optional stop-time review gate for this workspace
+/codex:setup --enable-review-gate
+/codex:setup --disable-review-gate
 ```
 
 ## License & Attribution
