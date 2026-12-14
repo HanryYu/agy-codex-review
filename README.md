@@ -6,12 +6,13 @@ An [Antigravity CLI (`agy`)](https://antigravity.google) plugin that runs OpenAI
 
 ## Features
 
-- **Read-Only Code Review**: Runs OpenAI's native Codex reviewer against your current Git working tree or branch diff without modifying files.
+- **Read-Only Code Review & Remote PR Review**: Runs OpenAI's native Codex reviewer against your current Git working tree or branch diff, or directly reviews any GitHub PR URL (`https://github.com/owner/repo/pull/123`) via `gh` even when the current workspace is a different repo or not a Git repo.
 - **Adversarial Review**: Supports `/codex:adversarial-review` with optional focus text to challenge design choices, assumptions, edge cases, and security risks.
 - **Task Delegation & Thread Resume**: Supports `/codex:rescue` and `/codex` with `--resume` / `--resume-last` / `--fresh`, automatic resumable-thread detection per session, and per-task `--model` (including `spark`) / `--effort` overrides.
 - **Foreground & Background Modes**: Supports `--wait` and `--background`. When neither flag is passed to a review, it inspects the diff size first and recommends the appropriate mode.
 - **Job Management**: Track active and recent jobs (`/codex:status`), read full stored reports (`/codex:result`), and cancel running jobs (`/codex:cancel`). `/codex:status` keeps follow-up commands outside the table in a copy-friendly block so terminal line-wrapping never breaks commands.
-- **Output Language Preference**: Choose the Codex result language in `/codex:setup` (`auto`, `en`, `zh-CN`, or custom; defaults to `auto`). Subsequent reviews, tasks, and `/codex:result` outputs follow the selected language.
+- **Default Model & Output Language Preferences**: Configure both the default Codex model (`auto` to inherit `~/.codex/config.toml`, `spark`, or any custom model) and result output language (`auto`, `en`, `zh-CN`, or custom) in `/codex:setup`. Per-command `--model` / `-m` flags always take precedence.
+- **Automatic MCP Hot-Reload**: Plugin script updates hot-reload automatically inside the running `codex_local` MCP server (and emit `notifications/tools/list_changed`), removing the need to manually restart `codex_local` from `/mcp` after updates.
 - **Optional Stop-Time Review Gate**: Toggle `/codex:setup --enable-review-gate` / `--disable-review-gate` to automatically run a Codex review gate via `agy`'s `Stop` hook before finishing a turn.
 - **Session Isolation**: Built-in `SessionStart` hook binds the active `agy` conversation ID to scope jobs and resumable Codex threads per session.
 
@@ -20,7 +21,7 @@ An [Antigravity CLI (`agy`)](https://antigravity.google) plugin that runs OpenAI
 - [Antigravity CLI (`agy`)](https://antigravity.google)
 - **Node.js** (`node` available in `PATH`)
 - **OpenAI Codex CLI** installed and authenticated
-- A **Git** repository
+- A **Git** repository (for local reviews) or authenticated **GitHub CLI (`gh`)** (for reviewing remote GitHub PR URLs)
 
 ## Installation
 
@@ -58,7 +59,7 @@ Start `agy` in any Git repository and run:
 /codex:setup
 ```
 
-This checks whether the Codex CLI and authentication are ready and lets you choose the Codex result output language (`auto` by default, `en`, `zh-CN`, or custom). You can also set it directly via `/codex:setup --language <auto|en|zh-CN|...>`, or pass `--enable-review-gate` / `--disable-review-gate` to toggle the optional stop-time review gate for the current workspace.
+This checks whether the Codex CLI and authentication are ready and lets you choose the default Codex model (`auto` to inherit `~/.codex/config.toml`, `spark`, or a custom model) and result output language (`auto`, `en`, `zh-CN`, or custom). You can also set them directly via `/codex:setup --model <auto|model>` and `/codex:setup --language <auto|en|zh-CN|...>`, or pass `--enable-review-gate` / `--disable-review-gate` to toggle the optional stop-time review gate for the current workspace.
 
 ## Usage
 
@@ -66,14 +67,14 @@ All commands are explicitly invoked as slash commands in `agy`:
 
 | Command | Description |
 | :--- | :--- |
-| `/codex:review [options]` | Run a native read-only Codex review |
-| `/codex:adversarial-review [options] [focus]` | Run an adversarial review with optional focus text |
+| `/codex:review [options] [pr-url] [focus]` | Run a native read-only Codex review on local Git changes or a GitHub PR URL |
+| `/codex:adversarial-review [options] [pr-url] [focus]` | Run an adversarial review on local changes or a GitHub PR URL with optional focus text |
 | `/codex:rescue [options] [task]` | Send a task to Codex. Read-only by default; `--write` enables workspace edits. |
 | `/codex [options] [task]` | Optional shortcut that allows workspace edits by default. Use `--read-only` to prevent edits. |
 | `/codex:status [job-id] [options]` | Show active/recent jobs (`--all`, `--wait`, `--timeout-ms <ms>`, `--json`) with single-line copyable follow-up commands |
 | `/codex:result [job-id]` | Show the full stored result of a completed job |
 | `/codex:cancel [job-id]` | Cancel a running Codex job |
-| `/codex:setup [options]` | Check Codex readiness, choose `--language <auto\|en\|zh-CN\|...>`, or toggle `--enable-review-gate` / `--disable-review-gate` |
+| `/codex:setup [options]` | Check Codex readiness, choose `--model <auto\|model>` and `--language <auto\|en\|zh-CN\|...>`, or toggle `--enable-review-gate` / `--disable-review-gate` |
 
 ### Common Options
 
@@ -93,7 +94,7 @@ Both `/codex` and `/codex:rescue` wait for the result unless you pass `--backgro
 
 The plugin does not hardcode a model. By default, it inherits the model and reasoning settings from your local Codex CLI configuration (`~/.codex/config.toml`).
 
-- **Change default model**: Edit `model` (and optionally `model_reasoning_effort`) in `~/.codex/config.toml`.
+- **Change default model**: Run `/codex:setup` (or `/codex:setup --model <model|spark|auto>`) to set the plugin's default model override, or edit `model` (and optionally `model_reasoning_effort`) in `~/.codex/config.toml`.
 - **Tasks**: Use `--model <model|spark>` and/or `--effort <level>` before the task text in `/codex` or `/codex:rescue`. Effort levels are `none`, `minimal`, `low`, `medium`, `high`, and `xhigh`; available levels depend on the model.
 - **Reviews**: Use `--model <model>` or `-m <model>` with `/codex:review` or `/codex:adversarial-review`.
 
@@ -105,6 +106,9 @@ The plugin does not hardcode a model. By default, it inherits the model and reas
 
 # Review current branch against main in the background
 /codex:review --background --base main
+
+# Review a GitHub PR URL directly (works even outside that repository)
+/codex:review https://github.com/owner/repo/pull/123 focus on auth and edge cases
 
 # Review with a specific model
 /codex:review --model <model-name>
@@ -129,11 +133,12 @@ The plugin does not hardcode a model. By default, it inherits the model and reas
 # Cancel an active job
 /codex:cancel <job-id>
 
-# Configure Codex output language (interactive prompt or direct flag)
+# Configure default model and output language (interactive prompt or direct flags)
 /codex:setup
+/codex:setup --model spark
+/codex:setup --model auto
 /codex:setup --language zh-CN
-/codex:setup --language en
-/codex:setup --language auto
+/codex:setup --language en --model auto
 
 # Toggle the optional stop-time review gate for this workspace
 /codex:setup --enable-review-gate

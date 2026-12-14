@@ -6,12 +6,13 @@
 
 ## 功能特性
 
-- **只读代码审查**：调用 OpenAI 官方 Codex reviewer 审查当前 Git 工作区改动或分支 diff，不会修改代码。
+- **只读代码审查与远程 PR 审查**：调用 OpenAI 官方 Codex reviewer 审查当前 Git 工作区改动或分支 diff，也支持直接传入 GitHub PR 链接（如 `https://github.com/owner/repo/pull/123`），通过 `gh` 获取 PR diff 执行只读审查，即使当前工作区不是该仓库或不是 Git 仓库也能使用。
 - **对抗式审查**：支持 `/codex:adversarial-review` 并附带自定义关注点（focus text），挑战实现方案、设计权衡、边界条件与潜在风险。
 - **任务委托与线程续接**：支持 `/codex:rescue` 和 `/codex`，支持 `--resume` / `--resume-last` / `--fresh` 续接当前会话的 Codex 线程、自动检测可续接线程并询问，以及按次指定 `--model`（支持 `spark` 别名）和 `--effort`。
 - **前后台运行模式**：支持 `--wait`（前台等待）和 `--background`（后台异步）；审查未指定时会自动检测改动规模并推荐合适模式。
 - **任务管理与终端友好复制**：支持查看任务状态（`/codex:status`）、读取完整审查结果（`/codex:result`）以及取消运行中的任务（`/codex:cancel`）。`/codex:status` 将后续指令单独输出在表格下方的纯文本代码块中，每条独占一行，避免终端表格换行导致无法复制。
-- **输出语言偏好**：在 `/codex:setup` 中选择 Codex 输出结果的语言（默认 `auto` 自动，也可选 `en` 英文、`zh-CN` 简体中文或自定义语言），后续审查、任务与 `/codex:result` 均按所选语言输出。
+- **默认模型与输出语言偏好**：在 `/codex:setup` 中统一配置默认模型（`auto` 沿用 `~/.codex/config.toml`、`spark` 或任意自定义模型名）以及输出结果语言（默认 `auto`，也可选 `en`、`zh-CN` 或自定义语言）；单次命令传入 `--model` / `-m` 时优先级更高。
+- **MCP 自动热重载**：常驻 `codex_local` MCP 服务会自动监听脚本更新并热重载业务模块（同时发送 `notifications/tools/list_changed`），后续升级插件代码无需每次到 `/mcp` 手动重启。
 - **可选 Stop 审查门禁**：支持通过 `/codex:setup --enable-review-gate` / `--disable-review-gate` 开关基于 `agy` `Stop` hook 的自动审查门禁。
 - **会话隔离**：内置 `SessionStart` hook，自动绑定当前 `agy` 会话 ID，隔离不同对话的任务与可续接线程。
 
@@ -20,7 +21,7 @@
 - [Antigravity CLI (`agy`)](https://antigravity.google)
 - **Node.js**（`node` 需在 `PATH` 中可用）
 - **OpenAI Codex CLI** 已安装并完成登录认证
-- 当前目录为 **Git** 仓库
+- 本地审查需要 **Git** 仓库；审查远程 GitHub PR 链接需要已登录的 **GitHub CLI (`gh`)**
 
 ## 安装方法
 
@@ -58,7 +59,7 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 /codex:setup
 ```
 
-该命令默认诊断 Codex CLI 与认证状态，并提示选择 Codex 结果输出语言（默认 `auto` 自动，也可选择 `en` 英文、`zh-CN` 简体中文或其他语言）；也可以直接传 `--language <auto|en|zh-CN|...>` 指定语言，或传 `--enable-review-gate` / `--disable-review-gate` 开关当前工作区的 Stop 审查门禁。
+该命令默认诊断 Codex CLI 与认证状态，并提示选择默认模型（`auto` 沿用 `~/.codex/config.toml`、`spark` 或自定义模型）与输出语言（`auto`、`en`、`zh-CN` 或自定义语言）；也可以直接传 `--model <auto|model>`、`--language <auto|en|zh-CN|...>` 一步配置，或传 `--enable-review-gate` / `--disable-review-gate` 开关当前工作区的 Stop 审查门禁。
 
 ## 使用方法
 
@@ -66,14 +67,14 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `/codex:review [options]` | 执行原生只读代码审查 |
-| `/codex:adversarial-review [options] [focus]` | 执行对抗式审查（可附加审查重点） |
+| `/codex:review [options] [pr-url] [focus]` | 执行原生只读代码审查，或直接审查指定 GitHub PR 链接 |
+| `/codex:adversarial-review [options] [pr-url] [focus]` | 执行对抗式审查（支持本地改动或 GitHub PR 链接，可附加审查重点） |
 | `/codex:rescue [选项] [任务]` | 把任务直接交给 Codex。默认只读，`--write` 允许修改工作区。 |
 | `/codex [选项] [任务]` | 可选快捷命令，默认允许修改工作区。加 `--read-only` 切换到只读。 |
 | `/codex:status [job-id] [选项]` | 查看任务列表或单个任务状态（支持 `--all`、`--wait`、`--timeout-ms <ms>`、`--json`），并将后续指令独立单行输出便于复制 |
 | `/codex:result [job-id]` | 查看已完成任务的完整结果 |
 | `/codex:cancel [job-id]` | 取消正在运行的 Codex 任务 |
-| `/codex:setup [选项]` | 检查 Codex 环境与登录状态，设置输出语言（`--language`），或开关 Stop 审查门禁（`--enable-review-gate` / `--disable-review-gate`） |
+| `/codex:setup [选项]` | 检查 Codex 环境与登录状态，设置默认模型（`--model`）与输出语言（`--language`），或开关 Stop 审查门禁（`--enable-review-gate` / `--disable-review-gate`） |
 
 ### 常用参数
 
@@ -93,7 +94,7 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 
 插件本身不硬编码模型，默认直接沿用本机 Codex CLI 的配置（`~/.codex/config.toml`）。
 
-- **修改默认模型**：在 `~/.codex/config.toml` 中调整 `model`（以及可选的 `model_reasoning_effort`）。
+- **修改默认模型**：运行 `/codex:setup`（或 `/codex:setup --model <模型|spark|auto>`）设置插件默认模型，或在 `~/.codex/config.toml` 中调整 `model`（以及可选的 `model_reasoning_effort`）。
 - **任务**：在 `/codex` 或 `/codex:rescue` 的任务文本前加 `--model <模型|spark>`、`--effort <强度>`，两项可独立指定。强度取值为 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`，具体支持哪些档位取决于模型。
 - **审查**：用 `/codex:review` 或 `/codex:adversarial-review` 时，可以加 `--model <模型>` 或 `-m <模型>`。
 
@@ -105,6 +106,9 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 
 # 后台审查当前分支相对于 main 的改动
 /codex:review --background --base main
+
+# 直接审查远程 GitHub PR（即使当前不在该仓库目录内也可运行）
+/codex:review https://github.com/owner/repo/pull/123 重点看权限与边界条件
 
 # 临时指定模型进行审查
 /codex:review --model <model-name>
@@ -129,11 +133,12 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 # 取消进行中的任务
 /codex:cancel <job-id>
 
-# 配置 Codex 输出语言（交互式选择或直接传参）
+# 配置默认模型与输出语言（交互式选择或直接传参）
 /codex:setup
+/codex:setup --model spark
+/codex:setup --model auto
 /codex:setup --language zh-CN
-/codex:setup --language en
-/codex:setup --language auto
+/codex:setup --language en --model auto
 
 # 为当前工作区开启或关闭 Stop 自动审查门禁
 /codex:setup --enable-review-gate

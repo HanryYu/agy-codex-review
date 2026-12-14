@@ -53,6 +53,18 @@ const LANGUAGE_ALIASES = new Map([
   ['한국어', 'ko'],
 ]);
 
+const MODEL_AUTO_ALIASES = new Set([
+  'auto',
+  'default',
+  'inherit',
+  'reset',
+  '自动',
+  '默认',
+  '預設',
+  '跟随默认',
+  '跟随 codex cli 默认',
+]);
+
 export function resolvePluginDataDir(fallbackDir = null) {
   return process.env.PLUGIN_DATA || fallbackDir || path.join(os.homedir(), '.gemini', 'antigravity-cli', 'codex-review-data');
 }
@@ -69,39 +81,118 @@ export function normalizeLanguage(raw) {
   return alias ?? trimmed;
 }
 
+export function normalizeModel(raw) {
+  if (typeof raw !== 'string') {
+    throw new Error('Pass a nonempty model value (for example: auto, spark, or a Codex model name).');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('\0') || /[\r\n]/.test(trimmed)) {
+    throw new Error('Pass a valid single-line model value (for example: auto, spark, or a Codex model name).');
+  }
+  if (MODEL_AUTO_ALIASES.has(trimmed.toLowerCase())) {
+    return 'auto';
+  }
+  return trimmed;
+}
+
+export function readCodexCliDefaultModel() {
+  try {
+    const configPath = path.join(os.homedir(), '.codex', 'config.toml');
+    if (!fs.existsSync(configPath)) return null;
+    const content = fs.readFileSync(configPath, 'utf8');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (line.startsWith('[')) break; // Stop at first TOML section.
+      const match = line.match(/^model\s*=\s*(?:"([^"]+)"|'([^']+)')/);
+      if (match) return (match[1] || match[2] || '').trim() || null;
+    }
+  } catch {
+    // Ignore unreadable or missing ~/.codex/config.toml.
+  }
+  return null;
+}
+
 export function describeLanguage(code) {
   const known = KNOWN_LANGUAGES.get(code);
   if (known) return known;
   return { code, label: code, promptName: code };
 }
 
-export function loadPreferences(dataDir) {
+export function describeModel(code) {
+  const cliModel = readCodexCliDefaultModel();
+  if (!code || code === 'auto') {
+    return {
+      code: 'auto',
+      effectiveModel: null,
+      cliModel,
+      label: cliModel ? `auto (Codex CLI default: ${cliModel})` : 'auto (Codex CLI default)',
+    };
+  }
+  return {
+    code,
+    effectiveModel: code,
+    cliModel,
+    label: code,
+  };
+}
+
+function readRawPreferences(dataDir) {
   const file = path.join(dataDir, PREFERENCES_FILE);
-  if (!fs.existsSync(file)) {
-    return { outputLanguage: 'auto', configured: false };
-  }
+  if (!fs.existsSync(file)) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (typeof parsed?.outputLanguage === 'string' && parsed.outputLanguage.trim()) {
-      return { outputLanguage: normalizeLanguage(parsed.outputLanguage), configured: true };
-    }
+    return JSON.parse(fs.readFileSync(file, 'utf8')) ?? {};
   } catch {
-    // Fall back to default preferences on corrupt file.
+    return {};
   }
-  return { outputLanguage: 'auto', configured: false };
+}
+
+export function loadPreferences(dataDir) {
+  const parsed = readRawPreferences(dataDir);
+  let outputLanguage = 'auto';
+  let configured = false;
+  if (typeof parsed?.outputLanguage === 'string' && parsed.outputLanguage.trim()) {
+    try {
+      outputLanguage = normalizeLanguage(parsed.outputLanguage);
+      configured = true;
+    } catch {
+      outputLanguage = 'auto';
+    }
+  }
+  let defaultModel = 'auto';
+  let modelConfigured = false;
+  if (typeof parsed?.defaultModel === 'string' && parsed.defaultModel.trim()) {
+    try {
+      defaultModel = normalizeModel(parsed.defaultModel);
+      modelConfigured = true;
+    } catch {
+      defaultModel = 'auto';
+    }
+  }
+  return { outputLanguage, configured, defaultModel, modelConfigured };
+}
+
+export function savePreferences(dataDir, updates = {}) {
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const file = path.join(dataDir, PREFERENCES_FILE);
+  const existing = readRawPreferences(dataDir);
+  const next = { ...existing };
+  if (updates.outputLanguage !== undefined) {
+    next.outputLanguage = normalizeLanguage(updates.outputLanguage);
+  }
+  if (updates.defaultModel !== undefined) {
+    next.defaultModel = normalizeModel(updates.defaultModel);
+  }
+  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  return loadPreferences(dataDir);
 }
 
 export function saveOutputLanguage(dataDir, rawLanguage) {
-  const code = normalizeLanguage(rawLanguage);
-  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const file = path.join(dataDir, PREFERENCES_FILE);
-  let existing = {};
-  if (fs.existsSync(file)) {
-    try { existing = JSON.parse(fs.readFileSync(file, 'utf8')) ?? {}; } catch { existing = {}; }
-  }
-  const next = { ...existing, outputLanguage: code };
-  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
-  return { outputLanguage: code, configured: true };
+  return savePreferences(dataDir, { outputLanguage: rawLanguage });
+}
+
+export function saveDefaultModel(dataDir, rawModel) {
+  return savePreferences(dataDir, { defaultModel: rawModel });
 }
 
 export function buildLanguageInstruction(code) {
