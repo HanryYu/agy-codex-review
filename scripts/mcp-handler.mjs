@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, splitRawArgumentString } from '../vendor/codex-plugin-cc-v1.0.6/plugins/codex/scripts/lib/args.mjs';
 import { resolveReviewTarget } from '../vendor/codex-plugin-cc-v1.0.6/plugins/codex/scripts/lib/git.mjs';
 
-export const SERVER_VERSION = '1.7.0';
+export const SERVER_VERSION = '1.8.0';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const companion = path.join(root, 'vendor/codex-plugin-cc-v1.0.6/plugins/codex/scripts/codex-companion.mjs');
@@ -29,7 +29,7 @@ const isReview = command => command === 'review' || command === 'adversarial-rev
 const MUTATING_TOOLS = new Set(['cancel', 'rescue_write', 'setup']);
 
 export function getTools() {
-  return Object.entries(commands).map(([name, [command, description]]) => ({
+  const companionTools = Object.entries(commands).map(([name, [command, description]]) => ({
     name,
     description: `${description} Only call at the user's request.`,
     inputSchema: {
@@ -52,6 +52,105 @@ export function getTools() {
     },
     annotations: { readOnlyHint: !MUTATING_TOOLS.has(name), openWorldHint: false },
   }));
+
+  const sessionTools = [
+    {
+      name: 'run_turn',
+      description:
+        "Start a new persistent Codex conversation (or continue an existing thread_id), run one turn, and return structured JSON with Codex's reply, threadId, codex://threads/<threadId> deep link, and full mcpToolCalls payloads (arguments, result.content, result.structuredContent, result._meta, error).",
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          cwd: { type: 'string', description: 'Absolute path of the workspace for Codex.' },
+          prompt: { type: 'string', description: 'Prompt to send to Codex for this turn.' },
+          thread_id: {
+            type: 'string',
+            description: 'Optional existing Codex thread ID to resume. Omit to start a fresh persistent thread.',
+          },
+          thread_name: {
+            type: 'string',
+            description: 'Optional title for a newly created thread (visible in Codex history / App).',
+          },
+          model: {
+            type: 'string',
+            description: 'Optional model override (supports spark alias; defaults to plugin/Codex default).',
+          },
+          effort: {
+            enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'],
+            description: 'Optional reasoning effort override.',
+          },
+          sandbox: {
+            enum: ['read-only', 'workspace-write', 'danger-full-access'],
+            description: 'Sandbox mode for this thread (default: read-only).',
+          },
+          approval_policy: {
+            enum: ['never', 'on-request', 'untrusted'],
+            description: 'Approval policy for this thread (default: never).',
+          },
+          ephemeral: {
+            type: 'boolean',
+            description: 'Set true to skip persisting the thread to Codex history (default: false).',
+          },
+          open_in_app: {
+            type: 'boolean',
+            description: 'Set true to open codex://threads/<threadId> in Codex Desktop App after the turn completes (default: false).',
+          },
+          output_schema: {
+            type: 'object',
+            description: 'Optional JSON Schema constraining the final assistant message.',
+          },
+          timeout_ms: {
+            type: 'integer',
+            description: 'Optional timeout in milliseconds for this turn.',
+          },
+        },
+        required: ['cwd', 'prompt'],
+      },
+      annotations: { readOnlyHint: false, openWorldHint: false },
+    },
+    {
+      name: 'read_thread',
+      description:
+        'Read a persisted Codex thread by thread_id and return structured JSON with metadata, codex://threads/<threadId> deep link, messages, and full mcpToolCalls payloads.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          cwd: { type: 'string', description: 'Absolute path of the workspace.' },
+          thread_id: { type: 'string', description: 'Codex thread ID to read.' },
+          turn_id: { type: 'string', description: 'Optional turn ID to filter items.' },
+          include_turns: {
+            type: 'boolean',
+            description: 'Include turns and full items from rollout history (default: true).',
+          },
+        },
+        required: ['cwd', 'thread_id'],
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    {
+      name: 'list_mcp_servers',
+      description: 'List MCP servers configured in Codex along with auth status, runtime status, and discovered tools.',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          cwd: { type: 'string', description: 'Absolute path of the workspace.' },
+          server_name: { type: 'string', description: 'Optional MCP server name filter.' },
+          thread_id: { type: 'string', description: 'Optional thread ID to reuse an active thread MCP connection.' },
+          detail: {
+            enum: ['full', 'toolsAndAuthOnly'],
+            description: 'Inventory detail level (defaults to full).',
+          },
+        },
+        required: ['cwd'],
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+  ];
+
+  return [...companionTools, ...sessionTools];
 }
 
 function buildHostEnv(dataDir) {
@@ -470,8 +569,61 @@ function resolvePrJobWorkspace(jobId, data, cwd, id, env, prReview) {
   return null;
 }
 
-export async function execute(request, signal, { preferences, prReview }) {
+export async function execute(request, signal, { preferences, prReview, codexSession }) {
   const action = request.name;
+  const data = preferences.resolvePluginDataDir();
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  const hostEnv = buildHostEnv(data);
+  let prefs = preferences.loadPreferences(data);
+
+  if (action === 'run_turn') {
+    const args = request.arguments ?? {};
+    const effectiveModel = args.model ?? (prefs.defaultModel !== 'auto' ? prefs.defaultModel : null);
+    const result = await codexSession.runCodexTurn({
+      cwd: args.cwd,
+      prompt: args.prompt,
+      threadId: args.thread_id ?? null,
+      threadName: args.thread_name ?? null,
+      model: effectiveModel,
+      effort: args.effort ?? null,
+      sandbox: args.sandbox ?? 'read-only',
+      approvalPolicy: args.approval_policy ?? 'never',
+      ephemeral: args.ephemeral ?? false,
+      openInApp: args.open_in_app ?? false,
+      outputSchema: args.output_schema ?? null,
+      timeoutMs: args.timeout_ms ?? null,
+      env: hostEnv,
+      signal,
+    });
+    return text(JSON.stringify(result, null, 2));
+  }
+
+  if (action === 'read_thread') {
+    const args = request.arguments ?? {};
+    const result = await codexSession.readCodexThread({
+      cwd: args.cwd,
+      threadId: args.thread_id,
+      turnId: args.turn_id ?? null,
+      includeTurns: args.include_turns ?? true,
+      env: hostEnv,
+      signal,
+    });
+    return text(JSON.stringify(result, null, 2));
+  }
+
+  if (action === 'list_mcp_servers') {
+    const args = request.arguments ?? {};
+    const result = await codexSession.listCodexMcpServers({
+      cwd: args.cwd,
+      serverName: args.server_name ?? null,
+      threadId: args.thread_id ?? null,
+      detail: args.detail ?? null,
+      env: hostEnv,
+      signal,
+    });
+    return text(JSON.stringify(result, null, 2));
+  }
+
   if (!Object.hasOwn(commands, action)) throw new Error('Unknown Codex review tool.');
   const [command] = commands[action];
   const { cwd, arguments: raw, mode, conversation_id: id } = request.arguments ?? {};
@@ -485,11 +637,7 @@ export async function execute(request, signal, { preferences, prReview }) {
     throw new Error('Pass the exact slash-command arguments.');
   }
 
-  const data = preferences.resolvePluginDataDir();
-  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
-  const hostEnv = buildHostEnv(data);
   const env = { ...hostEnv, ...(id ? { CODEX_COMPANION_SESSION_ID: id } : {}) };
-  let prefs = preferences.loadPreferences(data);
 
   let spawnCommand = command;
   let spawnCwd = cwd;

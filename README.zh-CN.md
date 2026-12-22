@@ -14,6 +14,7 @@
 - **默认模型与输出语言偏好**：在 `/codex:setup` 中统一配置默认模型（`auto` 沿用 `~/.codex/config.toml`、`spark` 或任意自定义模型名）以及输出结果语言（默认 `auto`，也可选 `en`、`zh-CN` 或自定义语言）；单次命令传入 `--model` / `-m` 时优先级更高。
 - **MCP 自动热重载**：常驻 `codex_local` MCP 服务会自动监听脚本更新并热重载业务模块（同时发送 `notifications/tools/list_changed`），后续升级插件代码无需每次到 `/mcp` 手动重启。
 - **可选 Stop 审查门禁**：支持通过 `/codex:setup --enable-review-gate` / `--disable-review-gate` 开关基于 `agy` `Stop` hook 的自动审查门禁。
+- **结构化 Codex 对话与 MCP 自动化测试（`run_turn` / `read_thread` / `list_mcp_servers`）**：支持直接开启新的持久化 Codex 对话（可通过 `codex://threads/<threadId>` 在 Codex App 中打开/回看）、续聊已有线程、查看 Codex 已加载的 MCP 服务，并以结构化 JSON 完整返回 Codex 回复和 `mcpToolCalls` 原始字段（`arguments`、`result.content`、`result.structuredContent`、`result._meta`、`error`、`progress`）。
 - **会话隔离**：内置 `SessionStart` hook，自动绑定当前 `agy` 会话 ID，隔离不同对话的任务与可续接线程。
 
 ## 环境要求
@@ -144,6 +145,16 @@ cp ~/.gemini/config/plugins/codex/extras/agy-cli/skills/codex/SKILL.md ~/.gemini
 /codex:setup --enable-review-gate
 /codex:setup --disable-review-gate
 ```
+
+### 结构化 MCP 工具（用于 Codex MCP 自动化测试）
+
+除斜杠命令外，`codex_local` MCP 服务还直接暴露了 3 个返回结构化 JSON 的工具供 `agy` 调用：
+
+| MCP 工具 | 说明 |
+| :--- | :--- |
+| `run_turn` | 开启新的持久化 Codex 对话（或通过 `thread_id` 续聊），执行一轮对话，可选自动在 Codex App 中打开 `codex://threads/<threadId>`（`open_in_app: true`），并返回包含 `finalMessage`、`deepLink` 及完整 `mcpToolCalls` 字段（`arguments`、`result.content`、`result.structuredContent`、`result._meta`、`error`、`progress`）的 JSON。 |
+| `read_thread` | 按 `thread_id`（及可选 `turn_id`）回读持久化对话的元信息、`deepLink`、消息与全部 `mcpToolCalls` 记录。 |
+| `list_mcp_servers` | 列出 Codex 当前加载的 MCP 服务、认证状态、连接状态与暴露的 tools 列表。 |
 
 ## 许可与致谢
 

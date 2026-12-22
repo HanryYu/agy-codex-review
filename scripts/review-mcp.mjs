@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
-const WATCHED_FILES = ['mcp-handler.mjs', 'pr-review.mjs', 'preferences.mjs'];
+const WATCHED_FILES = ['mcp-handler.mjs', 'pr-review.mjs', 'preferences.mjs', 'codex-session.mjs'];
 
 let initialized = false;
 let currentStamp = null;
@@ -44,13 +44,14 @@ async function ensureBundle({ notifyOnChange = false } = {}) {
 
   const previousStamp = currentStamp;
   loadingPromise = (async () => {
-    const [preferences, prReview, handler] = await Promise.all([
+    const [preferences, prReview, codexSession, handler] = await Promise.all([
       importFresh('preferences.mjs', stamp),
       importFresh('pr-review.mjs', stamp),
+      importFresh('codex-session.mjs', stamp),
       importFresh('mcp-handler.mjs', stamp),
     ]);
     currentStamp = stamp;
-    currentBundle = { handler, deps: { preferences, prReview } };
+    currentBundle = { handler, deps: { preferences, prReview, codexSession } };
     if (notifyOnChange && initialized && previousStamp && previousStamp !== stamp) {
       notify('notifications/tools/list_changed');
     }
@@ -114,7 +115,7 @@ input.on('line', line => {
           result: {
             protocolVersion: params.protocolVersion ?? '2024-11-05',
             capabilities: { tools: { listChanged: true } },
-            serverInfo: { name: 'codex-review-agy-adapter', version: handler.SERVER_VERSION ?? '1.7.0' },
+            serverInfo: { name: 'codex-review-agy-adapter', version: handler.SERVER_VERSION ?? '1.8.0' },
           },
         });
       })

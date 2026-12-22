@@ -12,7 +12,10 @@
         "status": {"eager": true},
         "result": {"eager": true},
         "cancel": {"eager": true},
-        "setup": {"eager": true}
+        "setup": {"eager": true},
+        "run_turn": {"eager": true},
+        "read_thread": {"eager": true},
+        "list_mcp_servers": {"eager": true}
       }
     }
   }

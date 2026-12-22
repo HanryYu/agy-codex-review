@@ -14,6 +14,7 @@ An [Antigravity CLI (`agy`)](https://antigravity.google) plugin that runs OpenAI
 - **Default Model & Output Language Preferences**: Configure both the default Codex model (`auto` to inherit `~/.codex/config.toml`, `spark`, or any custom model) and result output language (`auto`, `en`, `zh-CN`, or custom) in `/codex:setup`. Per-command `--model` / `-m` flags always take precedence.
 - **Automatic MCP Hot-Reload**: Plugin script updates hot-reload automatically inside the running `codex_local` MCP server (and emit `notifications/tools/list_changed`), removing the need to manually restart `codex_local` from `/mcp` after updates.
 - **Optional Stop-Time Review Gate**: Toggle `/codex:setup --enable-review-gate` / `--disable-review-gate` to automatically run a Codex review gate via `agy`'s `Stop` hook before finishing a turn.
+- **Structured Codex Sessions & MCP Inspection (`run_turn` / `read_thread` / `list_mcp_servers`)**: Start new persistent Codex conversations (openable in Codex Desktop App via `codex://threads/<threadId>`), resume existing threads, inspect configured Codex MCP servers, and read back structured JSON including Codex's reply and full `mcpToolCalls` payloads (`arguments`, `result.content`, `result.structuredContent`, `result._meta`, `error`, `progress`) for automated MCP testing.
 - **Session Isolation**: Built-in `SessionStart` hook binds the active `agy` conversation ID to scope jobs and resumable Codex threads per session.
 
 ## Prerequisites
@@ -144,6 +145,16 @@ The plugin does not hardcode a model. By default, it inherits the model and reas
 /codex:setup --enable-review-gate
 /codex:setup --disable-review-gate
 ```
+
+### Structured MCP Tools (for Automated Codex MCP Testing)
+
+In addition to slash commands, the `codex_local` MCP server exposes three structured JSON tools directly callable by `agy`:
+
+| MCP Tool | Description |
+| :--- | :--- |
+| `run_turn` | Start a new persistent Codex thread (or continue `thread_id`), run one turn, optionally open `codex://threads/<threadId>` (`open_in_app: true`), and return JSON with `finalMessage`, `deepLink`, and full `mcpToolCalls` payloads (`arguments`, `result.content`, `result.structuredContent`, `result._meta`, `error`, `progress`). |
+| `read_thread` | Read a persisted Codex thread by `thread_id` (and optional `turn_id`) and return its metadata, `deepLink`, messages, and `mcpToolCalls`. |
+| `list_mcp_servers` | List MCP servers configured in Codex with auth status, runtime status, and discovered tools. |
 
 ## License & Attribution
 
