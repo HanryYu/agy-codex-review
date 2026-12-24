@@ -10,9 +10,11 @@ import {
   createTurnRecorder,
   resolveModelAlias,
 } from '../scripts/codex-session.mjs';
+import { parseCliArgs } from '../scripts/codex-session-cli.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mcpScript = path.join(repoRoot, 'scripts/review-mcp.mjs');
+const cliScript = path.join(repoRoot, 'scripts/codex-session-cli.mjs');
 
 test('buildThreadDeepLink and resolveModelAlias', () => {
   assert.equal(buildThreadDeepLink('thr_123'), 'codex://threads/thr_123');
@@ -167,4 +169,53 @@ test('review-mcp.mjs exposes run_turn, read_thread, and list_mcp_servers via JSO
     proc.stdin.end();
     proc.kill('SIGTERM');
   }
+});
+
+test('parseCliArgs parses run-turn, read-thread, and list-mcp-servers flags', () => {
+  const parsed = parseCliArgs([
+    'run-turn',
+    '--cwd',
+    '/tmp/repo',
+    '--prompt=hello world',
+    '--model',
+    'spark',
+    '--effort',
+    'low',
+    '--sandbox',
+    'workspace-write',
+    '--approval-policy',
+    'never',
+    '--open-in-app',
+    '--ephemeral',
+    '--timeout-ms',
+    '30000',
+  ]);
+  assert.equal(parsed.command, 'run-turn');
+  assert.equal(parsed.options.cwd, '/tmp/repo');
+  assert.equal(parsed.options.prompt, 'hello world');
+  assert.equal(parsed.options.model, 'spark');
+  assert.equal(parsed.options.effort, 'low');
+  assert.equal(parsed.options.sandbox, 'workspace-write');
+  assert.equal(parsed.options['approval-policy'], 'never');
+  assert.equal(parsed.options['open-in-app'], true);
+  assert.equal(parsed.options.ephemeral, true);
+  assert.equal(parsed.options['timeout-ms'], '30000');
+
+  assert.throws(() => parseCliArgs(['run-turn', '--unknown-flag']), /Unknown option/);
+  assert.throws(() => parseCliArgs(['run-turn', '--model']), /Missing value/);
+});
+
+test('codex-session-cli.mjs prints usage on --help', async () => {
+  const proc = spawn(process.execPath, [cliScript, '--help'], {
+    cwd: repoRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  proc.stdout.setEncoding('utf8').on('data', c => {
+    stdout += c;
+  });
+  const code = await new Promise(resolve => proc.on('close', resolve));
+  assert.equal(code, 0);
+  assert.match(stdout, /codex-session-cli\.mjs run-turn/);
+  assert.match(stdout, /--open-in-app/);
 });
