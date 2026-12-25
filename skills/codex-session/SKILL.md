@@ -19,7 +19,7 @@ Create persistent Codex conversations, continue existing threads, inspect Codex 
    ```bash
    node ~/.gemini/config/plugins/codex/scripts/codex-session-cli.mjs <command> [options]
    ```
-   (If working directly inside the plugin repo, `/Users/henry/Developer/Plugins/agy-codex-review/scripts/codex-session-cli.mjs` is the same script.)
+   (Or point `node` at `<your-clone>/scripts/codex-session-cli.mjs` if running from a local checkout.)
 
 ---
 
